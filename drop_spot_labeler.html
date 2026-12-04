@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DROP 投稿 スポット分類ツール v1</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --font: "Inter", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+      --text: #1d2433; --muted: #5b6475; --dim: #8a90a0; --stroke: #dfe2e8; --bg: #f5f6f8; --bg-b: #eceef2;
+      --rich: #6a3fb0;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { font-family: var(--font); color: var(--text); background: var(--bg); font-size: 13px; }
+    button, input, select { font-family: var(--font); font-size: 12.5px; }
+    .btn { border: 1px solid var(--stroke); background: #fff; color: var(--text); padding: 7px 12px; cursor: pointer; transition: .12s; white-space: nowrap; }
+    .btn:hover { border-color: var(--rich); color: var(--rich); }
+    .btn.primary { background: var(--rich); border-color: var(--rich); color: #fff; font-weight: 700; }
+    .btn.primary:hover { filter: brightness(1.1); color: #fff; }
+    .btn.on { background: #1d2433; border-color: #1d2433; color: #fff; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+    /* ===== 上部バー ===== */
+    .topbar { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: #fff; border-bottom: 1px solid var(--stroke); flex-wrap: wrap; }
+    .topbar h1 { font-size: 16px; margin: 0; font-weight: 800; }
+    .topbar .stats { display: flex; gap: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .topbar .stats b { color: var(--text); font-size: 14px; }
+    .topbar .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    label.chk { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 12px; }
+
+    /* ===== レイアウト ===== */
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: calc(100vh - 54px); }
+    .map-box { position: relative; height: 100%; background: var(--bg-b); }
+    .map-box.rect-mode, .map-box.rect-mode .leaflet-container { cursor: crosshair; }
+    #map { position: absolute; inset: 0; }
+    .leaflet-container { font-family: var(--font); background: #e9ebef; }
+    .sel-rect { position: absolute; z-index: 900; pointer-events: none; display: none; border: 2px dashed #111; background: rgba(247,103,7,.12); }
+
+    .map-tools { position: absolute; z-index: 800; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+    .tool-row { display: flex; gap: 6px; background: rgba(255,255,255,.96); padding: 6px; box-shadow: 0 2px 10px rgba(16,24,40,.15); align-items: center; }
+    .tool-row select { padding: 6px 8px; border: 1px solid var(--stroke); background: #fff; max-width: 220px; }
+    .legend { background: rgba(255,255,255,.96); padding: 8px 10px; box-shadow: 0 2px 10px rgba(16,24,40,.15); font-size: 11.5px; color: var(--muted); max-width: 260px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); flex: none; }
+    .dot.sel { border-color: #111; box-shadow: none; border-width: 3px; }
+    .help { position: absolute; z-index: 800; left: 10px; bottom: 22px; background: rgba(29,36,51,.86); color: #fff; padding: 8px 12px; font-size: 11.5px; line-height: 1.7; max-width: 440px; }
+    .help kbd { background: rgba(255,255,255,.18); padding: 0 5px; border-radius: 3px; font-family: inherit; }
+
+    /* ===== サイドパネル ===== */
+    .side { background: #fff; border-left: 1px solid var(--stroke); overflow-y: auto; display: flex; flex-direction: column; }
+    .sec { padding: 14px 16px; border-bottom: 1px solid var(--stroke); }
+    .sec h2 { font-size: 12px; margin: 0 0 10px; color: var(--muted); font-weight: 700; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+    .sec h2 .right { margin-left: auto; }
+    .sel-count { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .sel-count small { font-size: 13px; color: var(--muted); font-weight: 500; margin-left: 4px; }
+    .sel-break { margin-top: 6px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+
+    .area-list { display: flex; flex-direction: column; gap: 6px; }
+    .area-btn { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--stroke); background: #fff; padding: 8px 10px; cursor: pointer; transition: .12s; }
+    .area-btn:hover { border-color: var(--rich); background: #faf8fe; }
+    .area-btn.other { border-style: dashed; border-color: #adb5bd; }
+    .area-btn .key { font-size: 10.5px; color: var(--dim); border: 1px solid var(--stroke); padding: 0 5px; min-width: 18px; text-align: center; }
+    .area-btn .nm { font-weight: 700; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .area-btn .cnt { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .area-btn .ic { border: none; background: none; color: var(--dim); cursor: pointer; font-size: 14px; padding: 0 3px; line-height: 1; }
+    .area-btn .ic.ren:hover { color: var(--rich); }
+    .area-btn .ic.del:hover { color: #c92a2a; }
+    .area-btn input.ren-input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--rich); font-weight: 700; }
+    .sub-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+    .add-area { display: flex; gap: 6px; margin-top: 10px; }
+    .add-area input { flex: 1; min-width: 0; padding: 7px 8px; border: 1px solid var(--stroke); }
+    .note { font-size: 11px; color: var(--dim); margin-top: 6px; line-height: 1.6; }
+
+    .thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .thumb { position: relative; border: 1px solid var(--stroke); cursor: pointer; background: var(--bg-b); overflow: hidden; }
+    .thumb img { width: 100%; height: 82px; object-fit: cover; display: block; }
+    .thumb .noimg { height: 82px; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 10px; }
+    .thumb .cap { padding: 3px 5px 4px; font-size: 10.5px; line-height: 1.35; }
+    .thumb .cap .n { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .thumb .chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; padding: 0 5px; font-size: 10px; margin-top: 2px; }
+    .thumb .chip.none { background: #ced4da; color: #495057; }
+    .thumb .x { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border: none; border-radius: 50%; background: rgba(255,255,255,.92); cursor: pointer; font-size: 13px; line-height: 1; }
+    .thumb:hover { border-color: var(--rich); }
+    .empty { color: var(--dim); font-size: 12px; padding: 6px 0; }
+
+    .leaflet-tooltip.pt-tip { font-family: var(--font); font-size: 11.5px; padding: 4px 8px; border-radius: 0; }
+
+    .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 11000; background: #1d2433; color: #fff; padding: 10px 18px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: opacity .2s; }
+    .toast.show { opacity: 1; }
+
+    .load-err { position: absolute; inset: 0; z-index: 1000; background: rgba(245,246,248,.97); display: none; align-items: center; justify-content: center; padding: 24px; }
+    .load-err.show { display: flex; }
+    .load-err .box { background: #fff; border: 1px solid var(--stroke); padding: 20px 22px; max-width: 640px; line-height: 1.7; }
+    .load-err pre { white-space: pre-wrap; word-break: break-all; font-size: 11.5px; background: var(--bg); padding: 8px; max-height: 220px; overflow: auto; }
+
+    /* ===== 拡大表示ポップアップ ===== */
+    .post-modal { position: fixed; inset: 0; z-index: 10000; display: none; align-items: center; justify-content: center; padding: 24px; background: rgba(16,24,40,.68); }
+    .post-modal.show { display: flex; }
+    .post-modal-inner { position: relative; background: #fff; width: min(920px, 100%); max-height: calc(100vh - 48px); display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+    .post-modal-media { background: #111; display: flex; align-items: center; justify-content: center; min-height: 320px; max-height: calc(100vh - 48px); }
+    .post-modal-img { max-width: 100%; max-height: calc(100vh - 48px); object-fit: contain; display: block; }
+    .post-modal-img[hidden], .post-modal-no-image[hidden] { display: none !important; }
+    .post-modal-no-image { color: #aaa; font-size: 13px; }
+    .post-modal-body { padding: 26px 24px 24px; overflow-y: auto; max-height: calc(100vh - 48px); }
+    .post-modal-user { font-size: 15px; font-weight: 800; margin-bottom: 4px; padding-right: 32px; }
+    .post-modal-meta { font-size: 12px; color: var(--dim); line-height: 1.7; font-variant-numeric: tabular-nums; }
+    .post-modal-text { margin-top: 14px; font-size: 14px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+    .post-modal-close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 34px; height: 34px; border: none; border-radius: 50%; background: rgba(255,255,255,.95); font-size: 22px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+    body.modal-open { overflow: hidden; }
+    @media (max-width: 980px) { .layout { grid-template-columns: 1fr; height: auto; } .map-box { height: 70vh; } .side { border-left: none; } }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>DROP 投稿 スポット分類 <span style="font-size:11px;font-weight:700;color:#fff;background:#6a3fb0;padding:2px 7px;vertical-align:middle;">v1</span></h1>
+    <div class="stats">
+      <span>全 <b id="stTotal">–</b> 件</span>
+      <span>分類済 <b id="stDone">–</b></span>
+      <span>未分類 <b id="stTodo">–</b></span>
+      <span>一次案から修正 <b id="stChanged">–</b></span>
+    </div>
+    <div class="actions">
+      <label class="chk"><input type="checkbox" id="optIncludeAll" checked /> 未分類もCSVに含める</label>
+      <button class="btn primary" id="exportBtn">CSV出力</button>
+      <button class="btn" id="importBtn" title="以前出力したCSVを読み込んで作業を再開">CSV読込（再開）</button>
+      <input type="file" id="importFile" accept=".csv,text/csv" hidden />
+      <button class="btn" id="initBtn" title="AIが付けた一次案の割り振りに戻す">一次案に戻す</button>
+      <button class="btn" id="resetAllBtn" title="全投稿の分類を消去">分類を全消去</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <div class="map-box" id="mapBox">
+      <div id="map"></div>
+      <div class="sel-rect" id="selRect"></div>
+
+      <div class="map-tools">
+        <div class="tool-row">
+          <button class="btn" id="modeBtn" title="R キーでも切替">▭ 範囲選択モード：OFF</button>
+          <button class="btn" id="fitBtn">全体を表示</button>
+        </div>
+        <div class="tool-row">
+          <span style="color:var(--muted);font-size:12px;">表示</span>
+          <select id="viewFilter"></select>
+        </div>
+        <div class="legend" id="legend"></div>
+      </div>
+
+      <div class="help">
+        <kbd>クリック</kbd> 1件選択　<kbd>Ctrl</kbd>+<kbd>クリック</kbd> 追加／解除<br />
+        <kbd>Shift</kbd>+ドラッグ 四角形で選択（置き換え）　<kbd>Ctrl</kbd>+ドラッグ 四角形で追加選択<br />
+        範囲選択モードON時は、普通のドラッグで四角形選択（地図移動は OFF に戻す）<br />
+        <kbd>1</kbd>〜<kbd>9</kbd> スポット分類を適用　<kbd>0</kbd> その他　<kbd>Ctrl</kbd>+<kbd>Z</kbd> 元に戻す　<kbd>Esc</kbd> 選択解除
+      </div>
+
+      <div class="load-err" id="loadErr">
+        <div class="box">
+          <b>データを読み込めませんでした</b>
+          <pre id="loadErrDetail"></pre>
+          HTMLと同じ階層の <code>json/</code> フォルダに <code>mart_action_drop.json</code> があるか確認してください。<br />
+          または、JSONファイルを直接選んで読み込めます：
+          <div style="margin-top:8px;"><input type="file" id="jsonFile" accept=".json,application/json" /></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="sec">
+        <h2>選択中の投稿 <button class="btn right" id="clearSelBtn">選択解除</button></h2>
+        <div class="sel-count"><span id="selCount">0</span><small>件</small></div>
+        <div class="sel-break" id="selBreak"></div>
+      </div>
+
+      <div class="sec">
+        <h2>分類を入力（選択中の投稿に一括適用）</h2>
+        <div class="area-list" id="areaList"></div>
+        <div class="sub-actions">
+          <button class="btn" id="unlabelBtn">分類を外す</button>
+          <button class="btn" id="undoBtn" disabled>元に戻す</button>
+          <label class="chk" style="margin-left:auto;"><input type="checkbox" id="optClearAfter" checked /> 適用後に選択解除</label>
+        </div>
+        <div class="add-area">
+          <input type="text" id="newAreaName" placeholder="スポット分類を追加" />
+          <button class="btn" id="addAreaBtn">追加</button>
+        </div>
+        <div class="note">はじめから、AIが本文をもとに付けた一次案（場所の種類）が入っています。違うものだけ選んで付け直してください。<br />✎ で分類名を変更できます（分類済みの投稿にも新しい名前が反映されます）。<br />分類の一覧と結果はこのブラウザに自動保存されます。別PCで続きをやる場合は CSV出力 → CSV読込 で引き継げます。</div>
+      </div>
+
+      <div class="sec" style="border-bottom:none;flex:1;">
+        <h2>選択中の投稿一覧 <span class="right" style="font-weight:400;color:var(--dim);" id="thumbMeta"></span></h2>
+        <div class="thumbs" id="thumbs"></div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="postModal" class="post-modal" aria-hidden="true" role="dialog" aria-modal="true">
+    <div class="post-modal-inner">
+      <button id="modalClose" class="post-modal-close" type="button" aria-label="閉じる">&times;</button>
+      <div class="post-modal-media">
+        <img id="modalImg" class="post-modal-img" alt="投稿画像" />
+        <div id="modalNoImage" class="post-modal-no-image" hidden>画像はありません</div>
+      </div>
+      <div class="post-modal-body">
+        <div id="modalUser" class="post-modal-user"></div>
+        <div id="modalMeta" class="post-modal-meta"></div>
+        <div id="modalText" class="post-modal-text"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="config.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+  /* ===================== 設定（ここだけ触ればOK） ===================== */
+  const MAP_CFG = (typeof DASHBOARD_CONFIG !== "undefined" && DASHBOARD_CONFIG.map) ? DASHBOARD_CONFIG.map : {
+    cartoApiKey: "",
+    tile: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+  };
+  const CONFIG = {
+    dataSources: ["json/mart_action_drop.json", "mart_action_drop.json"],
+    idField: "artwork_id",
+    latField: "latitude",
+    lngField: "longitude",
+    // 初回起動時のエリア名（画面上で追加・名前変更・削除できます）
+    defaultAreas: ["駅（駅ナカ・自由通路）", "駅前広場・駅周辺", "路面電車・電停", "公園・広場", "城・城址", "川・水辺・運河", "商店街・アーケード", "道路・大通り（歩行者天国）", "商業施設・店", "飲食店・カフェ", "美術館・図書館・文化施設", "アリーナ・体育館", "バスケコート・スケートパーク", "市役所・公共施設", "銭湯・宿泊施設", "寺社・歴史的建物", "ビル・マンション・再開発"],
+    storageKey: "drop_spot_labeler_v1",
+    map: { center: [34.6905, 135.5023], zoom: 13, minZoom: 5, maxZoom: 19,
+           cartoApiKey: MAP_CFG.cartoApiKey, tile: MAP_CFG.tile, attribution: MAP_CFG.attribution }
+  };
+  const OTHER = "その他";
+  const PALETTE = ["#e8590c", "#1971c2", "#2f9e44", "#c2255c", "#f59f00", "#0c8599", "#5c940d", "#7048e8", "#364fc7", "#a61e4d", "#087f5b", "#e67700", "#1098ad", "#ae3ec9", "#74b816", "#d6336c", "#4263eb", "#f76707", "#12b886", "#845ef7"];
+  /* AIが付けた一次案（artwork_id → 場所の種類）と、その根拠 */
+  const INITIAL_LABELS = {"30a70823-78de-487f-92df-b04b800e83a2":"川・水辺・運河","4508bb86-f306-4f06-a78f-d8e70e309406":"飲食店・カフェ","8f8d7cd4-afb2-43fe-b444-497949e87a63":"飲食店・カフェ","3ae4156f-4979-49fe-bdb8-b981579708e2":"川・水辺・運河","4461b8f4-cdce-4a91-bbf1-9c15d9bcaebf":"ビル・マンション・再開発","0c2b7e38-3dc3-48e4-a26c-cad456b42f2a":"美術館・図書館・文化施設","20b625cc-d9e4-4b37-b480-6d342d1c4d27":"飲食店・カフェ","3ec770f2-c2b5-4341-938e-49047635104a":"美術館・図書館・文化施設","30112734-c9c7-43e8-b109-e1f0efc995cf":"商業施設・店","05505a19-c3f2-402e-8d37-384469a32876":"川・水辺・運河","b004ca61-c3f9-4632-9f59-7bd137c72355":"川・水辺・運河","fc0ff8a6-9125-4b77-9818-cd77315a2bd9":"商業施設・店","952c9604-c16c-4b33-bac9-708af5bec257":"飲食店・カフェ","43a68cb7-d23b-4e4b-9e33-7c16db097f08":"銭湯・宿泊施設","a0cda515-8bdd-4089-83c6-5506a7649aea":"飲食店・カフェ","cef6b1fc-135f-4cd5-b193-c1fa4c00fc06":"飲食店・カフェ","371423ae-2f61-4f43-91da-9e18db83c90f":"路面電車・電停","6b204292-f887-4705-b9c8-04e7a423ce70":"商店街・アーケード","6ad6437a-a1ec-47d7-a6ce-bf130bcfb0ca":"飲食店・カフェ","c5f91c03-7f93-470d-9e47-99bf7dea80b5":"アリーナ・体育館","462a687a-abe7-4f59-a337-e320ac3adae2":"公園・広場","27c3ac09-d467-41bc-9bf5-1007d57f0c8a":"美術館・図書館・文化施設","0065c068-55c1-43fe-a986-a479981b78b2":"飲食店・カフェ","e25cc701-2d47-4479-9c5e-feddbef9f1d8":"飲食店・カフェ","1e8f01fe-65dd-415f-86d5-f2a5ffa90c52":"飲食店・カフェ","e8e8b34d-a93f-423d-ab03-fdc43530259d":"道路・大通り（歩行者天国）","a88b8642-b30d-4286-8dd1-f81fb8c9427f":"銭湯・宿泊施設","9f4c245a-a845-486c-be21-5a5a718e2248":"商店街・アーケード","f3733708-26b5-432b-8988-c3f43fbb6a20":"飲食店・カフェ","de9b5224-cdb4-4dc2-b349-ef800057bcfc":"飲食店・カフェ","7b3b6460-430a-4469-a37a-9dc36de01b9f":"ビル・マンション・再開発","8ed9b6df-31b3-4364-8e99-bdd08e906775":"美術館・図書館・文化施設","2a98e597-e184-4a99-ba48-75068279ae0c":"飲食店・カフェ","f56f62ac-d3b6-4488-abf6-59d7b31ff227":"公園・広場","e4f2d2f8-8229-40cf-b165-6fb6e177105f":"飲食店・カフェ","6f26533a-95ed-4162-baf8-c5e737658526":"寺社・歴史的建物","12c1fac8-3f70-4b7c-bc44-87357e93be3c":"飲食店・カフェ","e0ed7f1d-ad46-4bb8-bd38-42e516706ecb":"銭湯・宿泊施設","4a813525-bd39-457e-9b3d-9fba36513ca7":"美術館・図書館・文化施設","6c03ff3e-c87f-4f01-b995-a2a28e4a409e":"商店街・アーケード","9a642aad-e560-4027-b766-5638db86c746":"美術館・図書館・文化施設","c7905428-1c40-42cd-b41c-8bbd270f3cee":"美術館・図書館・文化施設","53503756-57ba-4493-abe0-d0191c4ee1cd":"商店街・アーケード","c82e2ee8-f9bd-4268-9236-999846d0ceb3":"商店街・アーケード","b81496af-def3-44b1-9743-4acbc66003f2":"商業施設・店","da45c996-4490-4ecf-9e58-5134492d4813":"商業施設・店","9586f246-b748-46c0-b40a-29a287c53b1d":"商店街・アーケード","df1a10dd-68cd-4026-8863-49d0793a5bc7":"飲食店・カフェ","d920171a-a606-4f54-86f3-ab073369db30":"アリーナ・体育館","df51c0f3-0af1-4719-850f-b3fbce491bed":"寺社・歴史的建物","90b1d53c-a804-4f9c-8192-eebae94c4b23":"美術館・図書館・文化施設","427cf763-8249-4064-ba3a-84ab31a648aa":"城・城址","59c306ef-0025-416a-ae14-01ec5d883cbc":"川・水辺・運河","bcbf4446-34b1-49fb-a9ab-9b06471d87a6":"美術館・図書館・文化施設","df63ec9c-4b08-4318-87ef-a6fff262ee0d":"飲食店・カフェ","e7478ada-b5ec-43a0-94c2-5c83947dfff3":"公園・広場","18b50505-6769-4410-af40-d8d343984947":"道路・大通り（歩行者天国）","9b457caf-7fd8-4416-b0a2-74c79bd75f33":"道路・大通り（歩行者天国）","c18a3a89-51b8-44ff-8cc0-b9dba511a282":"道路・大通り（歩行者天国）","afd267ef-23c0-44f5-958b-edbfd504a055":"道路・大通り（歩行者天国）","b7cb73c3-6974-42e9-a18e-ad023498cd67":"道路・大通り（歩行者天国）","5a974460-3ac5-4a67-b669-7fd0c4ba55fe":"道路・大通り（歩行者天国）","019c12c3-422f-4a85-bddc-48e6718f71be":"公園・広場","b7dd09ca-e9ca-49f7-b45b-4ca0a8a64b07":"道路・大通り（歩行者天国）","11a6446b-cf58-4eb6-b918-ef748e687647":"公園・広場","f0291921-0f8e-4747-86e0-151b26a5fd7d":"路面電車・電停","7d5b6f77-45a8-4adc-9845-992b5ece84f0":"公園・広場","02035c1e-ce7c-438e-9834-14fdf5645d35":"飲食店・カフェ","ecbf4d2d-2dd9-4588-9985-4df163d3e79a":"道路・大通り（歩行者天国）","78b1dbb9-781b-48e2-9b20-cbdc49ad3958":"道路・大通り（歩行者天国）","8201df8e-1caa-40e0-be79-0dc8be861c04":"道路・大通り（歩行者天国）","169b62e3-7884-41c4-b544-a6d1ad3f1504":"道路・大通り（歩行者天国）","cb1ca371-c2cb-4bd6-a3d5-db2d52ce4b24":"道路・大通り（歩行者天国）","f4554c18-120b-4425-a1e9-5827c9409a7b":"市役所・公共施設","bb543bb6-01d9-4f3a-ad59-0a10ae552bf3":"商店街・アーケード","0e828fa2-2aea-4cb5-a172-500d7aa025c1":"公園・広場","15aebd4f-c639-4150-8420-648827da602d":"飲食店・カフェ","b41d129f-6376-4c2b-9c0d-48fdadd2e966":"道路・大通り（歩行者天国）","4002c02b-7ed6-4d62-8df7-6492b23484af":"道路・大通り（歩行者天国）","1fbc9632-f236-408d-a275-9c98c4860b12":"商店街・アーケード","233e6512-e7db-4a7d-92c1-c22c2351630c":"商店街・アーケード","2537f851-3bf3-4086-9be1-60416a0f1ebe":"美術館・図書館・文化施設","7e2908d2-1ab6-4fe6-ba42-ab81ee9793a2":"路面電車・電停","27d95ffd-82b6-4611-ad84-1e9b19ffc917":"公園・広場","eb2d72c1-7b75-4098-83d2-195e68d0f78a":"道路・大通り（歩行者天国）","d34dec63-0ede-4ad6-914b-a860ec783787":"飲食店・カフェ","a7f9a87f-33cc-4cc9-9d39-ef34b582e8ec":"公園・広場","9af53ae5-011b-4195-9bd7-a8864896c77d":"ビル・マンション・再開発","1c9e1117-0d26-4d19-87fd-6042be2e6612":"道路・大通り（歩行者天国）","eafbd06d-79c7-442b-8128-bbb9d5f7247d":"道路・大通り（歩行者天国）","ffeec7dc-162b-4cde-83ea-b2cfe3f7341d":"道路・大通り（歩行者天国）","e0e30a10-51fa-489b-93be-6e9c7f12c7a5":"飲食店・カフェ","41018707-f50c-44bd-8dec-a70ee8de62ae":"商店街・アーケード","88f570fd-41a5-409b-8109-a5de5beb5d17":"道路・大通り（歩行者天国）","570677e9-cdf7-4399-b866-35a1659c2704":"道路・大通り（歩行者天国）","231e7aa0-d5d1-4e2c-8d23-8dac5a0d59d8":"銭湯・宿泊施設","4b80b56e-3986-471a-8231-32fb5f5417d9":"商店街・アーケード","5ea09df5-cba5-4ffa-afd2-eedbbd8e324c":"公園・広場","44a99322-f7f8-4ff5-9547-592e76de7739":"道路・大通り（歩行者天国）","f380ae98-4bf3-4b8a-851a-a738f0aa13c5":"美術館・図書館・文化施設","72786381-e3fb-4225-84ca-852be0417e55":"公園・広場","b37ad51d-3ea1-445f-a39c-54acc0651cdb":"飲食店・カフェ","91638be7-3a30-494c-9cc4-db4cd12a6411":"商店街・アーケード","ed4702a0-6e0d-4ccd-b16e-7ca5a3666ffc":"市役所・公共施設","55839be3-4b74-412e-9982-daa477acc498":"商店街・アーケード","cfd5945d-6c92-40c1-ad2c-c71d75313e68":"商店街・アーケード","181baf55-630a-4c7e-875c-71be2dc1317b":"道路・大通り（歩行者天国）","5656d19a-6483-452b-8b4a-92842b70fd6f":"美術館・図書館・文化施設","392a2562-09bb-4d90-adf1-8d3b396fea26":"美術館・図書館・文化施設","6586b4fa-3f67-4f47-9de1-c2171d788f2b":"商店街・アーケード","0d5eb10d-1929-4cb5-909e-a103ad0dd1db":"美術館・図書館・文化施設","722ac467-631c-4143-8e17-01076caed729":"飲食店・カフェ","1bd05fa0-a81a-4f58-8790-2c225b724e5a":"ビル・マンション・再開発","10513fba-9913-4395-a66c-ae43b60c871a":"飲食店・カフェ","ed88905d-d4f1-49ba-94d2-e302c2b27356":"美術館・図書館・文化施設","5ed5ce4d-a3b5-4786-a462-177e0927300e":"ビル・マンション・再開発","20e9618b-d9ce-417e-ac31-b0114f8d45b8":"飲食店・カフェ","26bcec29-c902-4116-ad9f-7b9d998bf3bb":"美術館・図書館・文化施設","d38c7ee4-845c-4870-a9c9-b22786539906":"飲食店・カフェ","4afe3f39-d465-40f5-81ae-d970b56a1a50":"飲食店・カフェ","583a4fb3-12aa-427b-9186-9ec88827678c":"飲食店・カフェ","04a4ecb8-7625-490d-8c57-e54366d02338":"飲食店・カフェ","3c203bd6-bf5e-4c53-a68c-372f484a2e89":"飲食店・カフェ","b5d8369c-a311-4911-bdeb-d26d4bb40e75":"公園・広場","0d0fd7ba-06f4-48a2-bc33-2492ffc9cfc5":"商店街・アーケード","591e76f0-ca76-4816-a837-47f74b56f07e":"川・水辺・運河","400f8645-c187-4499-9d71-923538585808":"ビル・マンション・再開発","ee20d1bc-5c35-4286-a363-ee2c1e35a558":"路面電車・電停","5a6c7517-74d9-46cf-a605-6a7a566255c3":"ビル・マンション・再開発","ef98c240-17c9-4a59-8bb8-9bee894fcf51":"飲食店・カフェ","f6a919b7-37c6-4030-a1be-b5e916d84581":"公園・広場","e8a6798b-74ee-42be-ad2e-6d293d1b2524":"公園・広場","6d6784a5-0262-47ea-96ac-cb336f760949":"城・城址","c8db7c4c-7f07-48a3-8751-11d957ce50ae":"美術館・図書館・文化施設","b2cc8e8b-c9c3-4329-a697-77a914ce4a19":"飲食店・カフェ","1dec906a-4ccf-4542-9a31-b6e6eaa005bd":"城・城址","3f59e3f2-e2e1-41e4-a1ee-bf67131fcecd":"城・城址","7ab8ab01-4aa9-4f79-afcb-1d2b1758a34c":"公園・広場","593e74e5-f225-4651-b6c0-3aca5038376f":"城・城址","75a47a7f-e546-4c93-9b08-b6194fab0aaa":"公園・広場","235b1889-42ae-46c7-924c-ae36ab43abe9":"公園・広場","ccc556ff-d965-4e5d-9571-776024b0dea7":"川・水辺・運河","2a463730-664f-46b7-b574-2311a3f6e3e0":"城・城址","7bcf1e3c-1496-41df-8620-5ac2e65755c9":"公園・広場","c12c9a74-3ba1-406d-943f-2d7e7d5df8da":"公園・広場","02262da0-a828-4d56-b72b-82fdc731a141":"道路・大通り（歩行者天国）","bfc1bb8f-009d-47d6-87f2-30ebea561440":"道路・大通り（歩行者天国）","0dd734d9-d909-4b2c-b961-4b7eef39da17":"公園・広場","1b066e44-f7c4-46be-a148-5b2a90678d2d":"美術館・図書館・文化施設","b9d08312-0e4b-4c57-a1ad-dcf16d39b702":"飲食店・カフェ","09cc747d-6932-4a77-8e68-65d50b1da3c5":"商店街・アーケード","c923e028-b6e3-47c8-8344-867b59be2ac3":"飲食店・カフェ","c2181b06-d9d2-4ef6-90ed-92c6fd59ef89":"道路・大通り（歩行者天国）","ceddcaf5-e6ea-43f5-81d5-348f889b0c3f":"市役所・公共施設","55998b7f-4dc6-411c-8dff-b04a07f6284a":"城・城址","45567d98-ecc6-461e-83b0-cbe8290c6865":"公園・広場","dfec6322-3b87-4e6d-8c58-efeba49d0b91":"城・城址","78b964e1-6a23-42fe-85e2-efba1ade89aa":"城・城址","5e6aea8c-d41b-4a2e-94e8-37a2e978738c":"美術館・図書館・文化施設","558fb979-e214-455b-9e84-151daa6b8726":"公園・広場","f542de39-365f-46f3-a12b-312b94e94c14":"公園・広場","04a4d394-8e35-4d8f-90de-688ae5db5b6b":"公園・広場","016bbbc4-64c1-411d-a3ad-c4977f4c51c5":"城・城址","f79570e9-a368-4966-a46c-40dfa5038edc":"美術館・図書館・文化施設","8e8e873c-062c-4375-ba57-0e389043f9ab":"公園・広場","9426db97-5a92-4b61-b817-4d8c8bfb4bd2":"商業施設・店","9c8ed60e-a6e7-40d4-adac-20254dfbf7ba":"公園・広場","90479000-3bff-477a-8d2d-d95bcc846fbc":"城・城址","e1200513-9ef1-49ed-aaa9-0ec6bad92fba":"公園・広場","b7be1667-67fb-4a92-b225-f99afe2eeda5":"公園・広場","042e0ec4-c0a3-47c7-96db-2650b1df69d3":"公園・広場","50bdf85c-5e1e-43a1-9b32-b81bd41a22d3":"公園・広場","37591f59-6307-4a08-bf9d-e50882c487c7":"公園・広場","b152e8c6-15bd-488c-847e-ad7824382403":"城・城址","96626b3d-3901-489d-a7fa-20a0b382d514":"城・城址","09ae3a2c-fa5e-44e9-90d2-600362b47fbc":"美術館・図書館・文化施設","71fa7f59-0820-4598-800e-c45ddb9acb50":"道路・大通り（歩行者天国）","adb8be84-7346-4bbe-a5d2-b5cee396f1f4":"道路・大通り（歩行者天国）","25814a9b-d658-4ad3-84aa-192ffc17ce30":"城・城址","34ea0eb3-9338-4b09-8866-7e682dfa5232":"公園・広場","0642444d-a083-4e27-8f70-821fc5d0884d":"公園・広場","15aa7d6c-5ee9-49dc-8e81-729a035ccc61":"公園・広場","a3dcfc92-8426-48ed-b64e-bbcd21e30359":"公園・広場","89fb9c00-0753-4661-91fb-c525cb37f25a":"公園・広場","5d703bfe-ab63-4dfd-80cf-69b112113973":"道路・大通り（歩行者天国）","4f227ec6-f82c-4ab1-80c8-41f461f25949":"公園・広場","60e002a2-0b99-4f29-9f66-7fc1ceca1bea":"美術館・図書館・文化施設","cae09da0-9bf6-4d2c-85a8-9e73c378d461":"市役所・公共施設","44ebdfb5-178e-4bff-a0de-e88624f9fa4b":"公園・広場","96f3897f-fb15-4509-8dd6-ad4691cc6b77":"市役所・公共施設","974ad1c9-0a47-4e22-a72d-b0bb90241d2f":"道路・大通り（歩行者天国）","6300ce9f-0bdf-4f74-ad4d-3853ff160b93":"公園・広場","eb7c8110-b203-43b2-935f-88ca9ff4d2b5":"美術館・図書館・文化施設","21964fc0-3d8c-4b43-bf3e-65953a933e3c":"城・城址","2d426d93-0cce-41e6-b546-6fdb70300e7e":"道路・大通り（歩行者天国）","1a7d61ed-f990-44c7-b3e6-860c241abe0b":"市役所・公共施設","f4a64d19-810d-445d-a4db-7b5870587d95":"市役所・公共施設","148d0c86-d0ec-4858-95d6-3409c8639c54":"川・水辺・運河","6851e9ce-c72f-4341-bbda-6e30f854cdfa":"道路・大通り（歩行者天国）","2249b4f0-e2fc-4ca2-b6a9-3dd988947273":"飲食店・カフェ","dd8147ce-5095-4c74-be90-8de0ce891291":"飲食店・カフェ","3af28e64-5fab-4728-8570-cff1d15dd86d":"川・水辺・運河","8cf2e306-008b-4c47-a117-ec1878491a81":"川・水辺・運河","de5f384c-aba9-4a52-87ad-0ada61630408":"飲食店・カフェ","2de01119-425f-42cb-8e5a-5f66d91d9f74":"商業施設・店","2049dc49-c1bd-4103-b0e0-b335b6fd98dd":"ビル・マンション・再開発","7011d689-479a-4442-a7bf-cdd2a69afb07":"公園・広場","61a4dcf4-5ab7-4d90-9a2b-540f70ea7e30":"城・城址","b4e93246-d49a-4818-bd38-1a138e497e9f":"川・水辺・運河","fe7222b0-b722-4a49-81bf-9585c496aa3c":"公園・広場","093c0f57-d64c-412f-a9b0-229a5eee1178":"公園・広場","c9fa8b32-474e-4b17-91d3-99595d5e1f98":"美術館・図書館・文化施設","3f3a5eef-1f29-4f70-ac9f-8199d5da4f4f":"公園・広場","93d5a3bc-0661-4645-89c6-ee2aefb29424":"ビル・マンション・再開発","0ec63edf-ea59-4ab5-a962-c28e7148cc66":"駅前広場・駅周辺","e78a8c4d-4ff1-4020-a115-b199e4a4e9e6":"飲食店・カフェ","3b5fd93b-e157-488d-b3c2-53fddb21d81e":"市役所・公共施設","e4b83faf-5f16-4d66-a1d6-69c914d2fa45":"アリーナ・体育館","d853837e-1254-4cb3-80e8-98d8d4a501b5":"駅前広場・駅周辺","3335b1b3-cb1d-448d-9de1-f6a769e77795":"飲食店・カフェ","601a6477-71bd-4069-b6bf-5d3f02d99b46":"路面電車・電停","3ee35664-c0b7-425b-9107-dcd3599b59bb":"公園・広場","45570893-5257-4019-b2fe-1461cfcf9448":"公園・広場","a6072d46-9423-42d0-a88e-65586cb993d5":"公園・広場","3f8b7061-b684-4912-a6da-a9d44bbfdac5":"公園・広場","c9a5d4e0-aea4-402d-afe9-650cc7ba99ae":"バスケコート・スケートパーク","b2ec9ceb-9582-419c-a64e-5cdaf1a489f8":"公園・広場","c1b15a20-5fa3-459a-ae70-03479b3cc819":"公園・広場","b22b800c-518f-4a9f-8f75-9e32b378b08f":"飲食店・カフェ","8a673deb-0f89-4015-8eb9-654af9cd8d0b":"川・水辺・運河","ca6f624e-b68f-4fce-8f30-1bd371a75c46":"バスケコート・スケートパーク","5c9f301f-ba0e-41ec-9685-aab6e2f883a8":"飲食店・カフェ","8b6a971b-81c0-463a-9bb3-dea7b14e544b":"バスケコート・スケートパーク","82c25d5d-53ba-47ba-948e-110c014974b2":"公園・広場","333e1a37-e7d4-407b-a99a-5d6409c9f76b":"公園・広場","c59bed8b-94b1-4c9b-9efe-6ac99db6c01e":"駅（駅ナカ・自由通路）","4f9fa9b4-149d-4bc3-95fe-3a6d2a5d7bde":"駅（駅ナカ・自由通路）","5e993fbd-0cd7-4078-8bfd-4de83cb3a28b":"駅（駅ナカ・自由通路）","4018249d-ed9a-4480-b089-a0a398236b7a":"商業施設・店","e00c4233-7b25-4ff9-8c52-d85281abb692":"バスケコート・スケートパーク","987d6bf5-262d-4ca7-9c8d-f9e25fbce114":"商業施設・店","cd404b49-5343-4166-8fa0-0159d04b61e7":"飲食店・カフェ","a290eadf-4411-4d42-bc30-bd3f90fad704":"商店街・アーケード","04e77d32-4a8d-4992-ad07-e671608f7154":"バスケコート・スケートパーク","151b7027-b9e4-4059-9202-aaf622fdb7ce":"道路・大通り（歩行者天国）","d0f54ab4-b980-4b6c-9cf8-de963a1d1b3a":"駅（駅ナカ・自由通路）","1dc39fc1-2d6e-435e-89f7-6d789d1a78f3":"公園・広場","387e5f73-443b-4b7c-beb6-e1b5cc3a9fe1":"アリーナ・体育館","9a7e08cd-86a2-40ee-b43d-a5303b3ef61e":"路面電車・電停","1dd01aab-cad4-45a2-9d88-c0a7262eaa04":"寺社・歴史的建物","5031b01f-cfbd-4199-bf70-ffa747db7fca":"道路・大通り（歩行者天国）","636486c9-fd26-43a6-acd2-e47c3dacee1f":"道路・大通り（歩行者天国）","91bdc54d-3847-4bff-b545-fb6ce8e80a32":"公園・広場","fcb67a8d-195d-4099-ae77-e068b4395c3e":"飲食店・カフェ","b78f7ba6-ec57-42dd-a032-04b1f6d3b2ff":"飲食店・カフェ","6a2f6439-89c2-4469-806e-aa35f26e34df":"飲食店・カフェ","f30ad072-1018-44f1-8d23-9587e03f5bb5":"飲食店・カフェ","a86a2a15-89b2-4156-a592-8f3ee6303567":"商店街・アーケード","42b45754-cd0a-4a4e-ab12-7d7d53c50e05":"飲食店・カフェ","2169bcf0-1f26-4c31-b033-74319a957eb3":"飲食店・カフェ","7bd5020e-058c-4a5c-adae-ec1bf39f8b1d":"駅（駅ナカ・自由通路）","26750ef9-aaae-49f5-90ed-a575e67f686b":"飲食店・カフェ","84fc455c-1d68-4bf1-8999-d37da213b27b":"飲食店・カフェ","0a71b285-d510-4e69-9457-9dc821f8e9b7":"駅前広場・駅周辺","ad3083fe-a44b-4fc4-a68c-b39a65069f5f":"商業施設・店","60df49e4-1581-40e0-b837-06040a4a5f83":"飲食店・カフェ","8d15f44a-619d-470c-984d-e9d9246a4ac5":"路面電車・電停","14ab99aa-581e-40a2-93df-9e83ad48626d":"飲食店・カフェ","8c4114c1-5f5c-4ac6-b5f4-bde5df452852":"公園・広場","273347c4-8d7f-4eff-810b-289a33f43547":"川・水辺・運河","f18a3c04-9e75-434b-8040-88f33493bb25":"美術館・図書館・文化施設","9d251a03-ec54-4d79-9fef-1d9bc6238406":"駅前広場・駅周辺","403cb8d0-481c-4f7b-941b-c350b243470a":"駅前広場・駅周辺","d914d316-759f-41af-a191-1aba8c863255":"駅（駅ナカ・自由通路）","48f85f8c-bd02-49ed-aaeb-670cf982524c":"駅（駅ナカ・自由通路）","5da52478-ef2e-4a1e-b69f-4d108dd336d1":"飲食店・カフェ","5369f929-ac6b-4e54-8bbe-ed518e3e4e77":"駅前広場・駅周辺","4bb9136f-7b79-4087-843f-32dac11da85a":"駅前広場・駅周辺","5c623b42-28dc-455f-8445-205503627581":"駅前広場・駅周辺","86b2dc49-26f5-4e87-9116-1b149c31548e":"駅前広場・駅周辺","2b4fc748-1350-4de3-8e57-9865a9b4a701":"公園・広場","8840fb4d-f100-45cd-9213-acc57e69d46a":"公園・広場","dac40f76-1f58-40a0-8fdc-1d98fd2e5a4b":"道路・大通り（歩行者天国）","7a0200eb-444b-4f8a-a672-f1dbed26aa99":"駅前広場・駅周辺","a6a28933-4ec4-44f2-824b-1fe896368241":"道路・大通り（歩行者天国）","5ddb8ce1-4031-44c1-b5f7-ce467162dccc":"城・城址","db0e83f7-cbcb-48c8-8058-06d0043862b1":"駅（駅ナカ・自由通路）","6d2a575c-b09d-4419-9eec-6eb26dfa2c65":"路面電車・電停","2d7ee173-2f83-4a47-89f2-beb8f9190f1a":"公園・広場","e8b9dd93-3fad-4caa-8c53-2391e0b02e39":"公園・広場","1f0d714b-2cde-4b66-9e2b-6cec80bc5463":"駅（駅ナカ・自由通路）","5a32eee8-d3e1-4b8d-8f53-f2c5773fd09a":"路面電車・電停","2086f362-20a8-4343-8bd9-3849ca2d66ec":"路面電車・電停","8d7dc1ce-6a15-466a-8012-7d34f842077e":"路面電車・電停","678e4385-1201-4ed8-b719-8ad1134605c4":"駅前広場・駅周辺","11758b40-a0ec-4279-a6a1-643c4b9a60e2":"路面電車・電停","646812fe-3cf0-42f1-bb73-f2f51d9b6fca":"アリーナ・体育館","b929e4cb-5d65-4018-b15e-b1bef7ee1b20":"公園・広場","290a3548-d2ec-4794-bad8-4e6b64e93c51":"公園・広場","81bf2e3b-a9a2-4931-977a-f10db05e86bb":"路面電車・電停","36359799-0314-460b-86d3-f7aad8edba0c":"路面電車・電停","9d2ac903-2031-442d-90af-08488bac275a":"アリーナ・体育館","9a32e527-a28e-404c-b683-0491ce467d3e":"路面電車・電停","371bb04b-e085-4efb-a5b8-a2e3fc593694":"駅（駅ナカ・自由通路）","a680a34c-f982-4e25-812c-6a4d318727df":"銭湯・宿泊施設","6dd2c470-5b4b-4e27-8bb2-da44d7b12991":"飲食店・カフェ","32eae87e-5fe6-46a9-a33b-1e57777078dc":"商店街・アーケード","d1389b2f-dc4a-4a30-bde7-721a15f958be":"路面電車・電停","7df87a6a-67f8-4f22-bd33-7aa7a9a4f7e1":"駅前広場・駅周辺","2d756385-599f-48ca-9264-fa74a1f7d08b":"路面電車・電停","4cb23928-eb69-41a3-b03c-0cc6cab64b8b":"飲食店・カフェ","6819fa8d-483b-4277-9733-74c99bf9de3c":"飲食店・カフェ","191547f2-3ce8-4b71-807f-2e6ea9c24ec7":"飲食店・カフェ","9e1d4103-d41e-4f23-9b43-e8260661b73b":"銭湯・宿泊施設","82d6afca-6369-46c2-8f1c-f6033e79d58e":"飲食店・カフェ","0254de38-2b36-46ea-8537-7e63d9db2cfa":"駅（駅ナカ・自由通路）","82ed3fab-110d-4315-a25d-99d74fa3a561":"飲食店・カフェ","523b4b6b-47ea-4f94-9d46-7d6e8023e204":"飲食店・カフェ","6f69d1a3-c65d-412a-b718-a711230b59f3":"ビル・マンション・再開発","8a1f380e-000e-4994-b191-0f76055be6d0":"公園・広場","bdba017a-e403-4ad3-8022-ff3622e57102":"駅（駅ナカ・自由通路）","e66788c2-c75f-40d6-b231-0f64754e8a39":"飲食店・カフェ","ef9c59f3-df73-4a4a-9ce4-6c0bbcef92c2":"飲食店・カフェ","14cef72e-c4de-4878-bb28-1b811c9ebe22":"駅前広場・駅周辺","b2863690-846a-4aa3-97c5-e1e26ad82f10":"寺社・歴史的建物","78f47bb0-ec79-44d0-85dc-7b96d1d36c55":"公園・広場"};
+  const INITIAL_WHY = {"30a70823-78de-487f-92df-b04b800e83a2":"要素","4508bb86-f306-4f06-a78f-d8e70e309406":"要素（飲食店が主題）","8f8d7cd4-afb2-43fe-b444-497949e87a63":"要素（飲食店が主題）","3ae4156f-4979-49fe-bdb8-b981579708e2":"要素","4461b8f4-cdce-4a91-bbf1-9c15d9bcaebf":"要素","0c2b7e38-3dc3-48e4-a26c-cad456b42f2a":"本文の語","20b625cc-d9e4-4b37-b480-6d342d1c4d27":"要素（飲食店が主題）","3ec770f2-c2b5-4341-938e-49047635104a":"最寄りの登録スポット名から","30112734-c9c7-43e8-b109-e1f0efc995cf":"要素","05505a19-c3f2-402e-8d37-384469a32876":"本文の語","b004ca61-c3f9-4632-9f59-7bd137c72355":"要素","fc0ff8a6-9125-4b77-9818-cd77315a2bd9":"本文の語","952c9604-c16c-4b33-bac9-708af5bec257":"要素（飲食店が主題）","43a68cb7-d23b-4e4b-9e33-7c16db097f08":"最寄りの登録スポット名から","a0cda515-8bdd-4089-83c6-5506a7649aea":"要素（飲食店が主題）","cef6b1fc-135f-4cd5-b193-c1fa4c00fc06":"要素（飲食店が主題）","371423ae-2f61-4f43-91da-9e18db83c90f":"要素","6b204292-f887-4705-b9c8-04e7a423ce70":"要素","6ad6437a-a1ec-47d7-a6ce-bf130bcfb0ca":"要素（飲食店が主題）","c5f91c03-7f93-470d-9e47-99bf7dea80b5":"本文の語","462a687a-abe7-4f59-a337-e320ac3adae2":"要素","27c3ac09-d467-41bc-9bf5-1007d57f0c8a":"本文の語","0065c068-55c1-43fe-a986-a479981b78b2":"要素（飲食店が主題）","e25cc701-2d47-4479-9c5e-feddbef9f1d8":"要素（飲食店が主題）","1e8f01fe-65dd-415f-86d5-f2a5ffa90c52":"要素（飲食店が主題）","e8e8b34d-a93f-423d-ab03-fdc43530259d":"本文の語","a88b8642-b30d-4286-8dd1-f81fb8c9427f":"本文の語","9f4c245a-a845-486c-be21-5a5a718e2248":"本文の語","f3733708-26b5-432b-8988-c3f43fbb6a20":"要素（飲食店が主題）","de9b5224-cdb4-4dc2-b349-ef800057bcfc":"要素（飲食店が主題）","7b3b6460-430a-4469-a37a-9dc36de01b9f":"要素","8ed9b6df-31b3-4364-8e99-bdd08e906775":"本文の語","2a98e597-e184-4a99-ba48-75068279ae0c":"要素（飲食店が主題）","f56f62ac-d3b6-4488-abf6-59d7b31ff227":"本文の語","e4f2d2f8-8229-40cf-b165-6fb6e177105f":"要素（飲食店が主題）","6f26533a-95ed-4162-baf8-c5e737658526":"本文の語","12c1fac8-3f70-4b7c-bc44-87357e93be3c":"要素","e0ed7f1d-ad46-4bb8-bd38-42e516706ecb":"本文の語","4a813525-bd39-457e-9b3d-9fba36513ca7":"本文の語","6c03ff3e-c87f-4f01-b995-a2a28e4a409e":"要素","9a642aad-e560-4027-b766-5638db86c746":"本文の語","c7905428-1c40-42cd-b41c-8bbd270f3cee":"本文の語","53503756-57ba-4493-abe0-d0191c4ee1cd":"最寄りの登録スポット名から","c82e2ee8-f9bd-4268-9236-999846d0ceb3":"最寄りの登録スポット名から","b81496af-def3-44b1-9743-4acbc66003f2":"本文の語","da45c996-4490-4ecf-9e58-5134492d4813":"要素","9586f246-b748-46c0-b40a-29a287c53b1d":"本文の語","df1a10dd-68cd-4026-8863-49d0793a5bc7":"要素（飲食店が主題）","d920171a-a606-4f54-86f3-ab073369db30":"本文の語","df51c0f3-0af1-4719-850f-b3fbce491bed":"本文の語","90b1d53c-a804-4f9c-8192-eebae94c4b23":"本文の語","427cf763-8249-4064-ba3a-84ab31a648aa":"本文の語","59c306ef-0025-416a-ae14-01ec5d883cbc":"本文の語","bcbf4446-34b1-49fb-a9ab-9b06471d87a6":"本文の語","df63ec9c-4b08-4318-87ef-a6fff262ee0d":"要素（飲食店が主題）","e7478ada-b5ec-43a0-94c2-5c83947dfff3":"要素","18b50505-6769-4410-af40-d8d343984947":"本文の語","9b457caf-7fd8-4416-b0a2-74c79bd75f33":"本文の語","c18a3a89-51b8-44ff-8cc0-b9dba511a282":"本文の語","afd267ef-23c0-44f5-958b-edbfd504a055":"本文の語","b7cb73c3-6974-42e9-a18e-ad023498cd67":"本文の語","5a974460-3ac5-4a67-b669-7fd0c4ba55fe":"本文の語","019c12c3-422f-4a85-bddc-48e6718f71be":"本文の語","b7dd09ca-e9ca-49f7-b45b-4ca0a8a64b07":"本文の語","11a6446b-cf58-4eb6-b918-ef748e687647":"要素","f0291921-0f8e-4747-86e0-151b26a5fd7d":"要素","7d5b6f77-45a8-4adc-9845-992b5ece84f0":"本文の語","02035c1e-ce7c-438e-9834-14fdf5645d35":"要素（飲食店が主題）","ecbf4d2d-2dd9-4588-9985-4df163d3e79a":"要素","78b1dbb9-781b-48e2-9b20-cbdc49ad3958":"要素","8201df8e-1caa-40e0-be79-0dc8be861c04":"要素","169b62e3-7884-41c4-b544-a6d1ad3f1504":"要素","cb1ca371-c2cb-4bd6-a3d5-db2d52ce4b24":"要素","f4554c18-120b-4425-a1e9-5827c9409a7b":"本文の語","bb543bb6-01d9-4f3a-ad59-0a10ae552bf3":"最寄りの登録スポット名から","0e828fa2-2aea-4cb5-a172-500d7aa025c1":"要素","15aebd4f-c639-4150-8420-648827da602d":"要素（飲食店が主題）","b41d129f-6376-4c2b-9c0d-48fdadd2e966":"最寄りの登録スポット名から","4002c02b-7ed6-4d62-8df7-6492b23484af":"最寄りの登録スポット名から","1fbc9632-f236-408d-a275-9c98c4860b12":"エリアから推定","233e6512-e7db-4a7d-92c1-c22c2351630c":"要素","2537f851-3bf3-4086-9be1-60416a0f1ebe":"本文の語","7e2908d2-1ab6-4fe6-ba42-ab81ee9793a2":"本文の語","27d95ffd-82b6-4611-ad84-1e9b19ffc917":"要素","eb2d72c1-7b75-4098-83d2-195e68d0f78a":"本文の語","d34dec63-0ede-4ad6-914b-a860ec783787":"要素（飲食店が主題）","a7f9a87f-33cc-4cc9-9d39-ef34b582e8ec":"要素","9af53ae5-011b-4195-9bd7-a8864896c77d":"要素","1c9e1117-0d26-4d19-87fd-6042be2e6612":"本文の語","eafbd06d-79c7-442b-8128-bbb9d5f7247d":"本文の語","ffeec7dc-162b-4cde-83ea-b2cfe3f7341d":"本文の語","e0e30a10-51fa-489b-93be-6e9c7f12c7a5":"要素（飲食店が主題）","41018707-f50c-44bd-8dec-a70ee8de62ae":"最寄りの登録スポット名から","88f570fd-41a5-409b-8109-a5de5beb5d17":"要素","570677e9-cdf7-4399-b866-35a1659c2704":"要素","231e7aa0-d5d1-4e2c-8d23-8dac5a0d59d8":"本文の語","4b80b56e-3986-471a-8231-32fb5f5417d9":"最寄りの登録スポット名から","5ea09df5-cba5-4ffa-afd2-eedbbd8e324c":"本文の語","44a99322-f7f8-4ff5-9547-592e76de7739":"本文の語","f380ae98-4bf3-4b8a-851a-a738f0aa13c5":"本文の語","72786381-e3fb-4225-84ca-852be0417e55":"本文の語","b37ad51d-3ea1-445f-a39c-54acc0651cdb":"要素（飲食店が主題）","91638be7-3a30-494c-9cc4-db4cd12a6411":"最寄りの登録スポット名から","ed4702a0-6e0d-4ccd-b16e-7ca5a3666ffc":"本文の語","55839be3-4b74-412e-9982-daa477acc498":"最寄りの登録スポット名から","cfd5945d-6c92-40c1-ad2c-c71d75313e68":"本文の語","181baf55-630a-4c7e-875c-71be2dc1317b":"要素","5656d19a-6483-452b-8b4a-92842b70fd6f":"本文の語","392a2562-09bb-4d90-adf1-8d3b396fea26":"本文の語","6586b4fa-3f67-4f47-9de1-c2171d788f2b":"最寄りの登録スポット名から","0d5eb10d-1929-4cb5-909e-a103ad0dd1db":"最寄りの登録スポット名から","722ac467-631c-4143-8e17-01076caed729":"要素（飲食店が主題）","1bd05fa0-a81a-4f58-8790-2c225b724e5a":"要素","10513fba-9913-4395-a66c-ae43b60c871a":"要素（飲食店が主題）","ed88905d-d4f1-49ba-94d2-e302c2b27356":"本文の語","5ed5ce4d-a3b5-4786-a462-177e0927300e":"要素","20e9618b-d9ce-417e-ac31-b0114f8d45b8":"要素（飲食店が主題）","26bcec29-c902-4116-ad9f-7b9d998bf3bb":"本文の語","d38c7ee4-845c-4870-a9c9-b22786539906":"要素（飲食店が主題）","4afe3f39-d465-40f5-81ae-d970b56a1a50":"要素（飲食店が主題）","583a4fb3-12aa-427b-9186-9ec88827678c":"要素（飲食店が主題）","04a4ecb8-7625-490d-8c57-e54366d02338":"要素（飲食店が主題）","3c203bd6-bf5e-4c53-a68c-372f484a2e89":"要素（飲食店が主題）","b5d8369c-a311-4911-bdeb-d26d4bb40e75":"要素","0d0fd7ba-06f4-48a2-bc33-2492ffc9cfc5":"要素","591e76f0-ca76-4816-a837-47f74b56f07e":"本文の語","400f8645-c187-4499-9d71-923538585808":"要素","ee20d1bc-5c35-4286-a363-ee2c1e35a558":"要素","5a6c7517-74d9-46cf-a605-6a7a566255c3":"要素","ef98c240-17c9-4a59-8bb8-9bee894fcf51":"要素（飲食店が主題）","f6a919b7-37c6-4030-a1be-b5e916d84581":"本文の語","e8a6798b-74ee-42be-ad2e-6d293d1b2524":"本文の語","6d6784a5-0262-47ea-96ac-cb336f760949":"本文の語","c8db7c4c-7f07-48a3-8751-11d957ce50ae":"本文の語","b2cc8e8b-c9c3-4329-a697-77a914ce4a19":"要素（飲食店が主題）","1dec906a-4ccf-4542-9a31-b6e6eaa005bd":"本文の語","3f59e3f2-e2e1-41e4-a1ee-bf67131fcecd":"要素","7ab8ab01-4aa9-4f79-afcb-1d2b1758a34c":"要素","593e74e5-f225-4651-b6c0-3aca5038376f":"要素","75a47a7f-e546-4c93-9b08-b6194fab0aaa":"要素","235b1889-42ae-46c7-924c-ae36ab43abe9":"最寄りの登録スポット名から","ccc556ff-d965-4e5d-9571-776024b0dea7":"本文の語","2a463730-664f-46b7-b574-2311a3f6e3e0":"本文の語","7bcf1e3c-1496-41df-8620-5ac2e65755c9":"要素","c12c9a74-3ba1-406d-943f-2d7e7d5df8da":"本文の語","02262da0-a828-4d56-b72b-82fdc731a141":"要素","bfc1bb8f-009d-47d6-87f2-30ebea561440":"要素","0dd734d9-d909-4b2c-b961-4b7eef39da17":"本文の語","1b066e44-f7c4-46be-a148-5b2a90678d2d":"最寄りの登録スポット名から","b9d08312-0e4b-4c57-a1ad-dcf16d39b702":"要素（飲食店が主題）","09cc747d-6932-4a77-8e68-65d50b1da3c5":"要素","c923e028-b6e3-47c8-8344-867b59be2ac3":"要素（飲食店が主題）","c2181b06-d9d2-4ef6-90ed-92c6fd59ef89":"要素","ceddcaf5-e6ea-43f5-81d5-348f889b0c3f":"本文の語","55998b7f-4dc6-411c-8dff-b04a07f6284a":"本文の語","45567d98-ecc6-461e-83b0-cbe8290c6865":"要素","dfec6322-3b87-4e6d-8c58-efeba49d0b91":"本文の語","78b964e1-6a23-42fe-85e2-efba1ade89aa":"本文の語","5e6aea8c-d41b-4a2e-94e8-37a2e978738c":"最寄りの登録スポット名から","558fb979-e214-455b-9e84-151daa6b8726":"最寄りの登録スポット名から","f542de39-365f-46f3-a12b-312b94e94c14":"最寄りの登録スポット名から","04a4d394-8e35-4d8f-90de-688ae5db5b6b":"最寄りの登録スポット名から","016bbbc4-64c1-411d-a3ad-c4977f4c51c5":"本文の語","f79570e9-a368-4966-a46c-40dfa5038edc":"最寄りの登録スポット名から","8e8e873c-062c-4375-ba57-0e389043f9ab":"最寄りの登録スポット名から","9426db97-5a92-4b61-b817-4d8c8bfb4bd2":"要素","9c8ed60e-a6e7-40d4-adac-20254dfbf7ba":"要素","90479000-3bff-477a-8d2d-d95bcc846fbc":"本文の語","e1200513-9ef1-49ed-aaa9-0ec6bad92fba":"最寄りの登録スポット名から","b7be1667-67fb-4a92-b225-f99afe2eeda5":"最寄りの登録スポット名から","042e0ec4-c0a3-47c7-96db-2650b1df69d3":"最寄りの登録スポット名から","50bdf85c-5e1e-43a1-9b32-b81bd41a22d3":"要素","37591f59-6307-4a08-bf9d-e50882c487c7":"最寄りの登録スポット名から","b152e8c6-15bd-488c-847e-ad7824382403":"本文の語","96626b3d-3901-489d-a7fa-20a0b382d514":"本文の語","09ae3a2c-fa5e-44e9-90d2-600362b47fbc":"最寄りの登録スポット名から","71fa7f59-0820-4598-800e-c45ddb9acb50":"要素","adb8be84-7346-4bbe-a5d2-b5cee396f1f4":"要素","25814a9b-d658-4ad3-84aa-192ffc17ce30":"要素","34ea0eb3-9338-4b09-8866-7e682dfa5232":"本文の語","0642444d-a083-4e27-8f70-821fc5d0884d":"要素","15aa7d6c-5ee9-49dc-8e81-729a035ccc61":"最寄りの登録スポット名から","a3dcfc92-8426-48ed-b64e-bbcd21e30359":"最寄りの登録スポット名から","89fb9c00-0753-4661-91fb-c525cb37f25a":"最寄りの登録スポット名から","5d703bfe-ab63-4dfd-80cf-69b112113973":"要素","4f227ec6-f82c-4ab1-80c8-41f461f25949":"本文の語","60e002a2-0b99-4f29-9f66-7fc1ceca1bea":"本文の語","cae09da0-9bf6-4d2c-85a8-9e73c378d461":"本文の語","44ebdfb5-178e-4bff-a0de-e88624f9fa4b":"本文の語","96f3897f-fb15-4509-8dd6-ad4691cc6b77":"本文の語","974ad1c9-0a47-4e22-a72d-b0bb90241d2f":"最寄りの登録スポット名から","6300ce9f-0bdf-4f74-ad4d-3853ff160b93":"本文の語","eb7c8110-b203-43b2-935f-88ca9ff4d2b5":"本文の語","21964fc0-3d8c-4b43-bf3e-65953a933e3c":"本文の語","2d426d93-0cce-41e6-b546-6fdb70300e7e":"最寄りの登録スポット名から","1a7d61ed-f990-44c7-b3e6-860c241abe0b":"本文の語","f4a64d19-810d-445d-a4db-7b5870587d95":"本文の語","148d0c86-d0ec-4858-95d6-3409c8639c54":"本文の語","6851e9ce-c72f-4341-bbda-6e30f854cdfa":"最寄りの登録スポット名から","2249b4f0-e2fc-4ca2-b6a9-3dd988947273":"要素（飲食店が主題）","dd8147ce-5095-4c74-be90-8de0ce891291":"要素（飲食店が主題）","3af28e64-5fab-4728-8570-cff1d15dd86d":"本文の語","8cf2e306-008b-4c47-a117-ec1878491a81":"要素","de5f384c-aba9-4a52-87ad-0ada61630408":"要素（飲食店が主題）","2de01119-425f-42cb-8e5a-5f66d91d9f74":"要素","2049dc49-c1bd-4103-b0e0-b335b6fd98dd":"要素","7011d689-479a-4442-a7bf-cdd2a69afb07":"本文の語","61a4dcf4-5ab7-4d90-9a2b-540f70ea7e30":"本文の語","b4e93246-d49a-4818-bd38-1a138e497e9f":"要素","fe7222b0-b722-4a49-81bf-9585c496aa3c":"本文の語","093c0f57-d64c-412f-a9b0-229a5eee1178":"最寄りの登録スポット名から","c9fa8b32-474e-4b17-91d3-99595d5e1f98":"最寄りの登録スポット名から","3f3a5eef-1f29-4f70-ac9f-8199d5da4f4f":"本文の語","93d5a3bc-0661-4645-89c6-ee2aefb29424":"要素","0ec63edf-ea59-4ab5-a962-c28e7148cc66":"エリアから推定","e78a8c4d-4ff1-4020-a115-b199e4a4e9e6":"要素（飲食店が主題）","3b5fd93b-e157-488d-b3c2-53fddb21d81e":"本文の語","e4b83faf-5f16-4d66-a1d6-69c914d2fa45":"本文の語","d853837e-1254-4cb3-80e8-98d8d4a501b5":"本文の語","3335b1b3-cb1d-448d-9de1-f6a769e77795":"要素（飲食店が主題）","601a6477-71bd-4069-b6bf-5d3f02d99b46":"本文の語","3ee35664-c0b7-425b-9107-dcd3599b59bb":"最寄りの登録スポット名から","45570893-5257-4019-b2fe-1461cfcf9448":"本文の語","a6072d46-9423-42d0-a88e-65586cb993d5":"要素","3f8b7061-b684-4912-a6da-a9d44bbfdac5":"最寄りの登録スポット名から","c9a5d4e0-aea4-402d-afe9-650cc7ba99ae":"本文の語","b2ec9ceb-9582-419c-a64e-5cdaf1a489f8":"最寄りの登録スポット名から","c1b15a20-5fa3-459a-ae70-03479b3cc819":"本文の語","b22b800c-518f-4a9f-8f75-9e32b378b08f":"要素（飲食店が主題）","8a673deb-0f89-4015-8eb9-654af9cd8d0b":"要素","ca6f624e-b68f-4fce-8f30-1bd371a75c46":"本文の語","5c9f301f-ba0e-41ec-9685-aab6e2f883a8":"要素（飲食店が主題）","8b6a971b-81c0-463a-9bb3-dea7b14e544b":"最寄りの登録スポット名から","82c25d5d-53ba-47ba-948e-110c014974b2":"要素","333e1a37-e7d4-407b-a99a-5d6409c9f76b":"本文の語","c59bed8b-94b1-4c9b-9efe-6ac99db6c01e":"最寄りの登録スポット名から","4f9fa9b4-149d-4bc3-95fe-3a6d2a5d7bde":"最寄りの登録スポット名から","5e993fbd-0cd7-4078-8bfd-4de83cb3a28b":"最寄りの登録スポット名から","4018249d-ed9a-4480-b089-a0a398236b7a":"本文の語","e00c4233-7b25-4ff9-8c52-d85281abb692":"本文の語","987d6bf5-262d-4ca7-9c8d-f9e25fbce114":"本文の語","cd404b49-5343-4166-8fa0-0159d04b61e7":"要素（飲食店が主題）","a290eadf-4411-4d42-bc30-bd3f90fad704":"要素","04e77d32-4a8d-4992-ad07-e671608f7154":"本文の語","151b7027-b9e4-4059-9202-aaf622fdb7ce":"要素","d0f54ab4-b980-4b6c-9cf8-de963a1d1b3a":"最寄りの登録スポット名から","1dc39fc1-2d6e-435e-89f7-6d789d1a78f3":"要素","387e5f73-443b-4b7c-beb6-e1b5cc3a9fe1":"本文の語","9a7e08cd-86a2-40ee-b43d-a5303b3ef61e":"要素","1dd01aab-cad4-45a2-9d88-c0a7262eaa04":"本文の語","5031b01f-cfbd-4199-bf70-ffa747db7fca":"要素","636486c9-fd26-43a6-acd2-e47c3dacee1f":"要素","91bdc54d-3847-4bff-b545-fb6ce8e80a32":"最寄りの登録スポット名から","fcb67a8d-195d-4099-ae77-e068b4395c3e":"要素（飲食店が主題）","b78f7ba6-ec57-42dd-a032-04b1f6d3b2ff":"要素（飲食店が主題）","6a2f6439-89c2-4469-806e-aa35f26e34df":"要素（飲食店が主題）","f30ad072-1018-44f1-8d23-9587e03f5bb5":"要素（飲食店が主題）","a86a2a15-89b2-4156-a592-8f3ee6303567":"要素","42b45754-cd0a-4a4e-ab12-7d7d53c50e05":"要素（飲食店が主題）","2169bcf0-1f26-4c31-b033-74319a957eb3":"要素（飲食店が主題）","7bd5020e-058c-4a5c-adae-ec1bf39f8b1d":"本文の語","26750ef9-aaae-49f5-90ed-a575e67f686b":"要素（飲食店が主題）","84fc455c-1d68-4bf1-8999-d37da213b27b":"要素（飲食店が主題）","0a71b285-d510-4e69-9457-9dc821f8e9b7":"最寄りの登録スポット名から","ad3083fe-a44b-4fc4-a68c-b39a65069f5f":"本文の語","60df49e4-1581-40e0-b837-06040a4a5f83":"要素（飲食店が主題）","8d15f44a-619d-470c-984d-e9d9246a4ac5":"本文の語","14ab99aa-581e-40a2-93df-9e83ad48626d":"要素（飲食店が主題）","8c4114c1-5f5c-4ac6-b5f4-bde5df452852":"要素","273347c4-8d7f-4eff-810b-289a33f43547":"本文の語","f18a3c04-9e75-434b-8040-88f33493bb25":"本文の語","9d251a03-ec54-4d79-9fef-1d9bc6238406":"本文の語","403cb8d0-481c-4f7b-941b-c350b243470a":"本文の語","d914d316-759f-41af-a191-1aba8c863255":"最寄りの登録スポット名から","48f85f8c-bd02-49ed-aaeb-670cf982524c":"最寄りの登録スポット名から","5da52478-ef2e-4a1e-b69f-4d108dd336d1":"要素（飲食店が主題）","5369f929-ac6b-4e54-8bbe-ed518e3e4e77":"最寄りの登録スポット名から","4bb9136f-7b79-4087-843f-32dac11da85a":"本文の語","5c623b42-28dc-455f-8445-205503627581":"最寄りの登録スポット名から","86b2dc49-26f5-4e87-9116-1b149c31548e":"本文の語","2b4fc748-1350-4de3-8e57-9865a9b4a701":"本文の語","8840fb4d-f100-45cd-9213-acc57e69d46a":"本文の語","dac40f76-1f58-40a0-8fdc-1d98fd2e5a4b":"本文の語","7a0200eb-444b-4f8a-a672-f1dbed26aa99":"最寄りの登録スポット名から","a6a28933-4ec4-44f2-824b-1fe896368241":"本文の語","5ddb8ce1-4031-44c1-b5f7-ce467162dccc":"本文の語","db0e83f7-cbcb-48c8-8058-06d0043862b1":"本文の語","6d2a575c-b09d-4419-9eec-6eb26dfa2c65":"本文の語","2d7ee173-2f83-4a47-89f2-beb8f9190f1a":"最寄りの登録スポット名から","e8b9dd93-3fad-4caa-8c53-2391e0b02e39":"最寄りの登録スポット名から","1f0d714b-2cde-4b66-9e2b-6cec80bc5463":"本文の語","5a32eee8-d3e1-4b8d-8f53-f2c5773fd09a":"要素","2086f362-20a8-4343-8bd9-3849ca2d66ec":"要素","8d7dc1ce-6a15-466a-8012-7d34f842077e":"要素","678e4385-1201-4ed8-b719-8ad1134605c4":"最寄りの登録スポット名から","11758b40-a0ec-4279-a6a1-643c4b9a60e2":"本文の語","646812fe-3cf0-42f1-bb73-f2f51d9b6fca":"本文の語","b929e4cb-5d65-4018-b15e-b1bef7ee1b20":"本文の語","290a3548-d2ec-4794-bad8-4e6b64e93c51":"本文の語","81bf2e3b-a9a2-4931-977a-f10db05e86bb":"本文の語","36359799-0314-460b-86d3-f7aad8edba0c":"本文の語","9d2ac903-2031-442d-90af-08488bac275a":"本文の語","9a32e527-a28e-404c-b683-0491ce467d3e":"要素","371bb04b-e085-4efb-a5b8-a2e3fc593694":"本文の語","a680a34c-f982-4e25-812c-6a4d318727df":"本文の語","6dd2c470-5b4b-4e27-8bb2-da44d7b12991":"要素（飲食店が主題）","32eae87e-5fe6-46a9-a33b-1e57777078dc":"要素","d1389b2f-dc4a-4a30-bde7-721a15f958be":"本文の語","7df87a6a-67f8-4f22-bd33-7aa7a9a4f7e1":"本文の語","2d756385-599f-48ca-9264-fa74a1f7d08b":"本文の語","4cb23928-eb69-41a3-b03c-0cc6cab64b8b":"要素（飲食店が主題）","6819fa8d-483b-4277-9733-74c99bf9de3c":"要素（飲食店が主題）","191547f2-3ce8-4b71-807f-2e6ea9c24ec7":"要素（飲食店が主題）","9e1d4103-d41e-4f23-9b43-e8260661b73b":"要素","82d6afca-6369-46c2-8f1c-f6033e79d58e":"要素（飲食店が主題）","0254de38-2b36-46ea-8537-7e63d9db2cfa":"本文の語","82ed3fab-110d-4315-a25d-99d74fa3a561":"要素（飲食店が主題）","523b4b6b-47ea-4f94-9d46-7d6e8023e204":"要素（飲食店が主題）","6f69d1a3-c65d-412a-b718-a711230b59f3":"本文の語","8a1f380e-000e-4994-b191-0f76055be6d0":"要素","bdba017a-e403-4ad3-8022-ff3622e57102":"本文の語","e66788c2-c75f-40d6-b231-0f64754e8a39":"要素（飲食店が主題）","ef9c59f3-df73-4a4a-9ce4-6c0bbcef92c2":"要素（飲食店が主題）","14cef72e-c4de-4878-bb28-1b811c9ebe22":"最寄りの登録スポット名から","b2863690-846a-4aa3-97c5-e1e26ad82f10":"本文の語","78f47bb0-ec79-44d0-85dc-7b96d1d36c55":"最寄りの登録スポット名から"};
+  const COLOR_UNLABELED = "#8f7bb8";
+  const COLOR_OTHER = "#495057";
+  const COLOR_UNKNOWN = "#adb5bd";
+
+  /* ===================== 共通 ===================== */
+  const el = (id) => document.getElementById(id);
+  const esc = (t) => (t == null ? "" : String(t)).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let toastTimer = null;
+  function toast(msg) { const t = el("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2200); }
+  const isTyping = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT"); };
+
+  /* ===================== 状態 ===================== */
+  let POSTS = [], byId = {}, markers = {};
+  let labels = {};               // { artwork_id: { area, at } }
+  let areas = [];
+  const selected = new Set();
+  const history = [];
+  let viewFilter = "__all__";
+  let rectMode = false;
+  let renaming = null;           // 名前変更中のエリア名
+
+  function save() {
+    try { localStorage.setItem(CONFIG.storageKey, JSON.stringify({ areas, labels })); }
+    catch (e) { console.warn("保存に失敗", e); }
+  }
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(CONFIG.storageKey) || "null");
+      if (s && Array.isArray(s.areas)) {
+        areas = s.areas; labels = {};
+        Object.entries(s.labels || {}).forEach(([id, v]) => { if (v && v.area) labels[id] = { area: v.area, at: v.at || "" }; });
+        return;
+      }
+    } catch (_) {}
+    areas = CONFIG.defaultAreas.slice(); labels = {};
+    Object.entries(INITIAL_LABELS).forEach(([id, a]) => { labels[id] = { area: a, at: "" }; });
+  }
+  const changedCount = () => Object.keys(INITIAL_LABELS).filter(id => (labels[id] ? labels[id].area : "") !== INITIAL_LABELS[id]).length;
+
+  /* ===================== 色・表示 ===================== */
+  function areaColor(name) {
+    if (name === OTHER) return COLOR_OTHER;
+    const i = areas.indexOf(name);
+    return i < 0 ? COLOR_UNKNOWN : PALETTE[i % PALETTE.length];
+  }
+  const labelText = (lab) => lab ? lab.area : "未分類";
+  function styleFor(id) {
+    const lab = labels[id], sel = selected.has(id);
+    return { radius: sel ? 10 : 7, color: sel ? "#111" : "#fff", weight: sel ? 3.5 : 2, opacity: 1,
+             fillColor: lab ? areaColor(lab.area) : COLOR_UNLABELED, fillOpacity: .95 };
+  }
+  function isVisible(id) {
+    const lab = labels[id];
+    if (viewFilter === "__all__") return true;
+    if (viewFilter === "__none__") return !lab;
+    return lab && lab.area === viewFilter;
+  }
+
+  /* ===================== 地図 ===================== */
+  const map = L.map("map", { center: CONFIG.map.center, zoom: CONFIG.map.zoom, minZoom: CONFIG.map.minZoom, maxZoom: CONFIG.map.maxZoom, boxZoom: false });
+  const tileUrl = CONFIG.map.cartoApiKey ? CONFIG.map.tile + (CONFIG.map.tile.includes("?") ? "&" : "?") + "key=" + encodeURIComponent(CONFIG.map.cartoApiKey) : CONFIG.map.tile;
+  L.tileLayer(tileUrl, { attribution: CONFIG.map.attribution, maxZoom: CONFIG.map.maxZoom }).addTo(map);
+  const pointLayer = L.layerGroup().addTo(map);
+
+  function buildMarkers() {
+    pointLayer.clearLayers(); markers = {};
+    POSTS.forEach(p => {
+      const m = L.circleMarker([p.lat, p.lng], styleFor(p.id));
+      m.bindTooltip(() => `<b>${esc(p.n || "（投稿者名なし）")}</b><br>${esc((p.s || "").slice(0, 70))}<br>分類：${esc(labelText(labels[p.id]))}`, { className: "pt-tip", direction: "top", offset: [0, -8] });
+      m.on("click", (e) => {
+        L.DomEvent.stopPropagation(e);
+        const oe = e.originalEvent || {};
+        if (oe.ctrlKey || oe.metaKey) { selected.has(p.id) ? selected.delete(p.id) : selected.add(p.id); }
+        else { selected.clear(); selected.add(p.id); }
+        refresh();
+      });
+      markers[p.id] = m;
+    });
+  }
+  function refreshMarkers() {
+    POSTS.forEach(p => {
+      const m = markers[p.id]; if (!m) return;
+      const vis = isVisible(p.id);
+      if (vis && !pointLayer.hasLayer(m)) pointLayer.addLayer(m);
+      if (!vis && pointLayer.hasLayer(m)) pointLayer.removeLayer(m);
+      if (vis) { const st = styleFor(p.id); m.setStyle(st); m.setRadius(st.radius); if (selected.has(p.id)) m.bringToFront(); }
+    });
+  }
+  function fitAll() {
+    const pts = POSTS.filter(p => isVisible(p.id)).map(p => [p.lat, p.lng]);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] });
+  }
+  el("fitBtn").addEventListener("click", fitAll);
+
+  /* ===================== 四角形（ドラッグ）選択 ===================== */
+  const mapBox = el("mapBox"), selRect = el("selRect");
+  let drag = null;
+  function setRectMode(on) {
+    rectMode = on;
+    mapBox.classList.toggle("rect-mode", on);
+    el("modeBtn").classList.toggle("on", on);
+    el("modeBtn").textContent = `▭ 範囲選択モード：${on ? "ON" : "OFF"}`;
+  }
+  el("modeBtn").addEventListener("click", () => setRectMode(!rectMode));
+  mapBox.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const additive = e.ctrlKey || e.metaKey;
+    if (!(rectMode || e.shiftKey || additive)) return;
+    if (e.target.closest(".leaflet-interactive, .leaflet-control, .map-tools, .help, .load-err")) return;
+    e.preventDefault(); e.stopPropagation();
+    const start = map.mouseEventToContainerPoint(e);
+    drag = { start, cur: start, additive };
+    drawRect();
+  }, true);
+  document.addEventListener("mousemove", (e) => { if (!drag) return; drag.cur = map.mouseEventToContainerPoint(e); drawRect(); });
+  document.addEventListener("mouseup", () => {
+    if (!drag) return;
+    const { start, cur, additive } = drag; drag = null; selRect.style.display = "none";
+    if (Math.abs(cur.x - start.x) < 4 && Math.abs(cur.y - start.y) < 4) return;
+    const bounds = L.latLngBounds(map.containerPointToLatLng(start), map.containerPointToLatLng(cur));
+    const hits = POSTS.filter(p => isVisible(p.id) && bounds.contains([p.lat, p.lng])).map(p => p.id);
+    if (!additive) selected.clear();
+    hits.forEach(id => selected.add(id));
+    refresh();
+    toast(`${hits.length} 件を${additive ? "追加" : ""}選択しました（選択中 ${selected.size} 件）`);
+  });
+  function drawRect() {
+    const { start, cur } = drag;
+    Object.assign(selRect.style, { display: "block",
+      left: Math.min(start.x, cur.x) + "px", top: Math.min(start.y, cur.y) + "px",
+      width: Math.abs(cur.x - start.x) + "px", height: Math.abs(cur.y - start.y) + "px" });
+  }
+
+  /* ===================== 分類の適用 ===================== */
+  // 履歴は「分類」と「エリア一覧」の両方を丸ごと保存（名前変更・削除も元に戻せる）
+  function pushHistory() {
+    history.push({ labels: JSON.parse(JSON.stringify(labels)), areas: areas.slice() });
+    if (history.length > 50) history.shift();
+    el("undoBtn").disabled = false;
+  }
+  function undo() {
+    const h = history.pop(); if (!h) { toast("元に戻す操作はありません"); return; }
+    labels = h.labels; areas = h.areas;
+    if (viewFilter !== "__all__" && viewFilter !== "__none__" && viewFilter !== OTHER && !areas.includes(viewFilter)) viewFilter = "__all__";
+    el("undoBtn").disabled = !history.length;
+    save(); refresh(); toast("直前の操作を元に戻しました");
+  }
+  function applyArea(area) {
+    if (!selected.size) { toast("先に地図上で投稿を選択してください"); return; }
+    const ids = [...selected];
+    pushHistory();
+    const at = new Date().toISOString();
+    ids.forEach(id => { labels[id] = { area, at }; });
+    save();
+    if (el("optClearAfter").checked) selected.clear();
+    refresh();
+    toast(`${ids.length} 件を「${area}」に分類しました`);
+  }
+  function unlabel() {
+    if (!selected.size) { toast("先に投稿を選択してください"); return; }
+    const ids = [...selected].filter(id => labels[id]);
+    if (!ids.length) { toast("選択中の投稿は未分類です"); return; }
+    pushHistory(); ids.forEach(id => delete labels[id]);
+    save(); refresh(); toast(`${ids.length} 件の分類を外しました`);
+  }
+  el("unlabelBtn").addEventListener("click", unlabel);
+  el("undoBtn").addEventListener("click", undo);
+  el("clearSelBtn").addEventListener("click", () => { selected.clear(); refresh(); });
+
+  /* ===================== エリア管理（追加・名前変更・削除） ===================== */
+  function validName(name, current) {
+    if (!name) { toast("分類名を入力してください"); return false; }
+    if (name === OTHER) { toast("「その他」は固定の分類として用意されています"); return false; }
+    if (name !== current && areas.includes(name)) { toast("同じ名前の分類があります"); return false; }
+    return true;
+  }
+  function addArea() {
+    const name = el("newAreaName").value.trim();
+    if (!validName(name)) return;
+    pushHistory(); areas.push(name); el("newAreaName").value = ""; save(); refresh();
+  }
+  function renameArea(oldName, newName) {
+    newName = (newName || "").trim();
+    renaming = null;
+    if (newName === oldName || !newName) { refresh(); return; }
+    if (!validName(newName, oldName)) { refresh(); return; }
+    pushHistory();
+    areas = areas.map(a => a === oldName ? newName : a);
+    let n = 0;
+    Object.values(labels).forEach(v => { if (v.area === oldName) { v.area = newName; n++; } });
+    if (viewFilter === oldName) viewFilter = newName;
+    save(); refresh();
+    toast(`「${oldName}」を「${newName}」に変更しました${n ? `（分類済み ${n} 件に反映）` : ""}`);
+  }
+  function deleteArea(name) {
+    const used = Object.keys(labels).filter(id => labels[id].area === name);
+    const msg = used.length ? `「${name}」は ${used.length} 件で使われています。\n分類を削除し、これらの分類も解除しますか？` : `「${name}」を削除しますか？`;
+    if (!confirm(msg)) return;
+    pushHistory();
+    used.forEach(id => delete labels[id]);
+    areas = areas.filter(a => a !== name);
+    if (viewFilter === name) viewFilter = "__all__";
+    save(); refresh();
+  }
+  el("addAreaBtn").addEventListener("click", addArea);
+  el("newAreaName").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addArea(); } });
+
+  /* ===================== 画面更新 ===================== */
+  function counts() {
+    const c = {}; let done = 0;
+    Object.keys(labels).forEach(id => { if (!byId[id]) return; done++; const a = labels[id].area; c[a] = (c[a] || 0) + 1; });
+    return { c, done };
+  }
+  function renderAreaList(c) {
+    const rows = areas.map((a, i) => {
+      const head = `<span class="dot" style="background:${areaColor(a)}"></span><span class="key">${i < 9 ? i + 1 : ""}</span>`;
+      if (renaming === a) {
+        return `<div class="area-btn" data-area="${esc(a)}">${head}
+          <input class="ren-input" type="text" value="${esc(a)}" data-old="${esc(a)}" />
+          <button class="ic" data-ren-ok title="確定">✔</button></div>`;
+      }
+      return `<div class="area-btn" data-area="${esc(a)}" role="button" title="選択中の投稿を「${esc(a)}」に分類">${head}
+        <span class="nm">${esc(a)}</span>
+        <span class="cnt">${(c[a] || 0).toLocaleString()} 件</span>
+        <button class="ic ren" data-ren="${esc(a)}" title="名前を変更">✎</button>
+        <button class="ic del" data-del="${esc(a)}" title="分類を削除">×</button></div>`;
+    });
+    rows.push(`<div class="area-btn other" data-area="${OTHER}" role="button" title="選択中の投稿を「その他」に分類">
+      <span class="dot" style="background:${COLOR_OTHER}"></span><span class="key">0</span>
+      <span class="nm">${OTHER}</span><span class="cnt">${(c[OTHER] || 0).toLocaleString()} 件</span></div>`);
+    el("areaList").innerHTML = rows.join("");
+
+    el("areaList").querySelectorAll(".area-btn").forEach(b => b.addEventListener("click", (e) => {
+      if (e.target.closest(".ic, input")) return;
+      if (renaming) return;
+      applyArea(b.getAttribute("data-area"));
+    }));
+    el("areaList").querySelectorAll("[data-ren]").forEach(b => b.addEventListener("click", (e) => {
+      e.stopPropagation(); renaming = b.getAttribute("data-ren"); refresh();
+    }));
+    el("areaList").querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", (e) => { e.stopPropagation(); deleteArea(b.getAttribute("data-del")); }));
+    const inp = el("areaList").querySelector(".ren-input");
+    if (inp) {
+      const old = inp.getAttribute("data-old");
+      let done = false;
+      const commit = () => { if (done) return; done = true; renameArea(old, inp.value); };
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(); }
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done = true; renaming = null; refresh(); }
+      });
+      inp.addEventListener("blur", commit);
+      inp.focus(); inp.select();
+    }
+  }
+  function refresh() {
+    [...selected].forEach(id => { if (!byId[id] || !isVisible(id)) selected.delete(id); });
+    refreshMarkers();
+    const { c, done } = counts();
+    el("stTotal").textContent = POSTS.length.toLocaleString();
+    el("stDone").textContent = done.toLocaleString();
+    el("stTodo").textContent = (POSTS.length - done).toLocaleString(); el("stChanged").textContent = changedCount();
+
+    renderAreaList(c);
+
+    const opts = [["__all__", "すべて"], ["__none__", "未分類のみ"], ...areas.map(a => [a, a]), [OTHER, OTHER]];
+    Object.keys(c).forEach(a => { if (a !== OTHER && !areas.includes(a)) opts.push([a, a + "（一覧外）"]); });
+    el("viewFilter").innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}"${v === viewFilter ? " selected" : ""}>${esc(t)}</option>`).join("");
+
+    el("legend").innerHTML = [
+      `<span><i class="dot" style="background:${COLOR_UNLABELED}"></i>未分類</span>`,
+      ...areas.map(a => `<span><i class="dot" style="background:${areaColor(a)}"></i>${esc(a)}</span>`),
+      `<span><i class="dot" style="background:${COLOR_OTHER}"></i>${OTHER}</span>`,
+      `<span><i class="dot sel" style="background:#fff"></i>選択中</span>`
+    ].join("");
+
+    el("selCount").textContent = selected.size.toLocaleString();
+    const br = {};
+    selected.forEach(id => { const k = labelText(labels[id]); br[k] = (br[k] || 0) + 1; });
+    el("selBreak").textContent = selected.size ? "現在の分類：" + Object.entries(br).map(([k, v]) => `${k} ${v}件`).join(" ／ ") : "地図上の投稿点をクリック、または Shift+ドラッグで選択してください";
+
+    renderThumbs();
+  }
+  el("viewFilter").addEventListener("change", (e) => { viewFilter = e.target.value; refresh(); });
+
+  const THUMB_MAX = 60;
+  function renderThumbs() {
+    const ids = [...selected];
+    el("thumbMeta").textContent = ids.length > THUMB_MAX ? `先頭 ${THUMB_MAX} 件を表示` : "";
+    if (!ids.length) { el("thumbs").innerHTML = `<div class="empty" style="grid-column:1/-1">選択中の投稿はありません</div>`; return; }
+    el("thumbs").innerHTML = ids.slice(0, THUMB_MAX).map(id => {
+      const p = byId[id], lab = labels[id];
+      const img = p.img ? `<img src="${esc(p.img)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'画像なし'}))">` : `<div class="noimg">画像なし</div>`;
+      const chip = lab ? `<span class="chip" style="background:${areaColor(lab.area)}">${esc(lab.area)}</span>` : `<span class="chip none">未分類</span>`;
+      return `<div class="thumb" data-id="${esc(id)}" title="クリックで拡大表示">${img}
+        <button class="x" data-x="${esc(id)}" title="選択から外す">×</button>
+        <div class="cap"><div class="n" title="${esc(p.s)}">${esc((p.s || p.n || "（本文なし）").slice(0, 28))}</div>${chip}</div></div>`;
+    }).join("");
+    el("thumbs").querySelectorAll(".thumb").forEach(t => t.addEventListener("click", (e) => {
+      if (e.target.closest(".x")) return; openPostModal(byId[t.getAttribute("data-id")]);
+    }));
+    el("thumbs").querySelectorAll(".x").forEach(b => b.addEventListener("click", (e) => { e.stopPropagation(); selected.delete(b.getAttribute("data-x")); refresh(); }));
+  }
+
+  /* ===================== 拡大表示 ===================== */
+  function openPostModal(p) {
+    if (!p) return;
+    const img = el("modalImg"), noImage = el("modalNoImage");
+    if (p.img) { img.src = p.img; img.hidden = false; noImage.hidden = true; } else { img.removeAttribute("src"); img.hidden = true; noImage.hidden = false; }
+    el("modalUser").textContent = p.n || "投稿者名なし";
+    el("modalMeta").innerHTML = `${esc(p.t)}<br>📍 ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}<br>分類：${esc(labelText(labels[p.id]))}<br>一次案：${esc(INITIAL_LABELS[p.id] || "なし")}（${esc(INITIAL_WHY[p.id] || "")}）<br>ID：${esc(p.id)}`;
+    el("modalText").textContent = p.s || "";
+    el("postModal").classList.add("show"); el("postModal").setAttribute("aria-hidden", "false"); document.body.classList.add("modal-open");
+  }
+  function closePostModal() { el("postModal").classList.remove("show"); el("postModal").setAttribute("aria-hidden", "true"); document.body.classList.remove("modal-open"); }
+  const modalOpen = () => el("postModal").classList.contains("show");
+  el("modalClose").addEventListener("click", closePostModal);
+  el("postModal").addEventListener("click", (e) => { if (e.target === el("postModal")) closePostModal(); });
+  el("modalImg").addEventListener("error", () => { el("modalImg").hidden = true; el("modalNoImage").hidden = false; });
+
+  /* ===================== キーボード操作 ===================== */
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { if (modalOpen()) closePostModal(); else if (isTyping()) document.activeElement.blur(); else { selected.clear(); refresh(); } return; }
+    if (isTyping() || modalOpen()) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); POSTS.forEach(p => { if (isVisible(p.id)) selected.add(p.id); }); refresh(); toast(`表示中の ${selected.size} 件を選択しました`); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^[1-9]$/.test(e.key)) { const a = areas[Number(e.key) - 1]; if (a) applyArea(a); return; }
+    if (e.key === "0") { applyArea(OTHER); return; }
+    if (e.key.toLowerCase() === "r") setRectMode(!rectMode);
+  });
+
+  /* ===================== CSV 出力 ===================== */
+  const csvCell = (v) => { const s = v == null ? "" : String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  function exportCsv() {
+    const includeAll = el("optIncludeAll").checked;
+    const header = ["artwork_id", "account_name", "post_dated_at", "spot_label", "spot_label_initial", "changed", "sentence"];
+    const rows = POSTS.filter(p => includeAll || labels[p.id]).map(p => { const cur = labels[p.id] ? labels[p.id].area : "", ini = INITIAL_LABELS[p.id] || ""; return [p.id, p.n, p.t, cur, ini, cur !== ini ? "1" : "", p.s]; });
+    if (!rows.length) { toast("出力する行がありません"); return; }
+    const csv = "\uFEFF" + [header, ...rows].map(r => r.map(csvCell).join(",")).join("\r\n");
+    const d = new Date(), z = (n) => String(n).padStart(2, "0");
+    const name = `drop_spot_label_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.csv`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(`${rows.length} 行を ${name} に出力しました`);
+  }
+  el("exportBtn").addEventListener("click", exportCsv);
+
+  /* ===================== CSV 読込（作業の再開） ===================== */
+  function parseCsv(text) {
+    text = text.replace(/^\uFEFF/, "");
+    const rows = []; let row = [], cell = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; continue; }
+      if (c === '"') q = true;
+      else if (c === ",") { row.push(cell); cell = ""; }
+      else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+      else cell += c;
+    }
+    if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(r => r.some(v => v !== ""));
+  }
+  el("importBtn").addEventListener("click", () => el("importFile").click());
+  el("importFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    const rows = parseCsv(await f.text());
+    const h = (rows.shift() || []).map(s => s.trim());
+    const iId = h.indexOf("artwork_id");
+    const iLab = h.indexOf("spot_label") >= 0 ? h.indexOf("spot_label") : (h.indexOf("area_label") >= 0 ? h.indexOf("area_label") : h.indexOf("area"));
+    if (iId < 0 || iLab < 0) { alert("CSVに artwork_id と spot_label の列が必要です"); return; }
+    const items = rows.map(r => ({ id: (r[iId] || "").trim(), area: (r[iLab] || "").trim() })).filter(x => x.id && x.area);
+    if (!items.length) { alert("分類済みの行がありませんでした"); return; }
+    const notFound = items.filter(x => !byId[x.id]).length;
+    if (!confirm(`${items.length} 件の分類を読み込みます（同じIDは上書き）。` + (notFound ? `\n※うち ${notFound} 件は現在のJSONに存在しないIDです（保持はします）。` : "") + "\nよろしいですか？")) return;
+    pushHistory();
+    const at = new Date().toISOString();
+    items.forEach(x => {
+      labels[x.id] = { area: x.area, at };
+      if (x.area !== OTHER && !areas.includes(x.area)) areas.push(x.area);
+    });
+    save(); refresh(); toast(`${items.length} 件の分類を読み込みました`);
+  });
+
+  el("initBtn").addEventListener("click", () => {
+    if (!confirm("AIが付けた一次案の割り振りに戻します。いまの修正は上書きされます（「元に戻す」で復元可）。よろしいですか？")) return;
+    pushHistory(); labels = {};
+    Object.entries(INITIAL_LABELS).forEach(([id, a]) => { labels[id] = { area: a, at: "" }; if (a !== OTHER && !areas.includes(a)) areas.push(a); });
+    save(); refresh(); toast("一次案に戻しました");
+  });
+  el("resetAllBtn").addEventListener("click", () => {
+    const n = Object.keys(labels).length; if (!n) { toast("分類はまだありません"); return; }
+    if (!confirm(`${n} 件の分類をすべて消去します。よろしいですか？\n（分類の一覧は残ります／「元に戻す」で復元可）`)) return;
+    pushHistory(); labels = {}; save(); refresh();
+  });
+
+  /* ===================== データ読込 ===================== */
+  function normalize(records) {
+    const out = [], seen = new Set();
+    for (const r of records) {
+      const rawLat = r[CONFIG.latField], rawLng = r[CONFIG.lngField];
+      if (rawLat == null || rawLat === "" || rawLng == null || rawLng === "") continue;
+      const lat = Number(rawLat), lng = Number(rawLng);
+      if (isNaN(lat) || isNaN(lng)) continue;
+      const id = String(r[CONFIG.idField]);
+      if (seen.has(id)) continue; seen.add(id);
+      out.push({ id, s: r.sentence || "", n: r.account_name || "", t: r.post_dated_at || "", lat, lng, img: r.image_file_path_thumbnail || "" });
+    }
+    return out;
+  }
+  function start(json) {
+    const records = Array.isArray(json) ? json : (json.records || []);
+    POSTS = normalize(records);
+    byId = {}; POSTS.forEach(p => { byId[p.id] = p; });
+    el("loadErr").classList.remove("show");
+    buildMarkers(); refresh();
+    setTimeout(() => { map.invalidateSize(); fitAll(); }, 200);
+  }
+  function parseJsonLenient(text) {
+    text = text.replace(/^\uFEFF/, "");
+    try { return JSON.parse(text); } catch (_) {}
+    let out = "", i = 0, inStr = false; const n = text.length;
+    while (i < n) {
+      const c = text[i];
+      if (inStr) { out += c; if (c === "\\") { out += text[i + 1] ?? ""; i += 2; continue; } if (c === '"') inStr = false; i++; continue; }
+      if (c === '"') { inStr = true; out += c; i++; continue; }
+      if (c === ",") { let k = i + 1; while (k < n && /\s/.test(text[k])) k++; if (text[k] === "}" || text[k] === "]") { i++; continue; } }
+      const m = /^(-?Infinity|NaN|undefined)/.exec(text.slice(i, i + 9));
+      if (m) { out += "null"; i += m[1].length; continue; }
+      out += c; i++;
+    }
+    return JSON.parse(out);
+  }
+  async function loadData() {
+    const tried = [];
+    for (const src of CONFIG.dataSources) {
+      try {
+        const r = await fetch(src, { cache: "no-store" });
+        if (!r.ok) { tried.push(`${new URL(src, location.href).href} → HTTP ${r.status}`); continue; }
+        return parseJsonLenient(await r.text());
+      } catch (e) { tried.push(`${src} → ${e.message}`); }
+    }
+    const err = new Error("not found"); err.tried = tried; throw err;
+  }
+  el("jsonFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { start(parseJsonLenient(await f.text())); } catch (er) { alert("JSONを読めませんでした：" + er.message); }
+  });
+
+  load();
+  loadData().then(start).catch(err => {
+    console.error(err);
+    el("loadErrDetail").textContent = (err.tried || [err.message]).join("\n");
+    el("loadErr").classList.add("show");
+    refresh();
+  });
+  </script>
+</body>
+</html>
